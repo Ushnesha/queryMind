@@ -13,7 +13,7 @@ from src.schema.interface import RetrievalResult
 from src.schema.neo4j_store import (
     expand_fk_neighbors, expand_join_paths, load_schema_graph, open_driver_from_env,
 )
-from src.schema.relevance import expand_local_join_paths, fk_neighbors, rank_tables, unconnected_seeds
+from src.schema.relevance import expand_local_join_paths, fk_neighbors, fk_parents, rank_tables, unconnected_seeds
 
 
 class Neo4jUnavailableError(RuntimeError):
@@ -27,7 +27,8 @@ class Neo4jSchemaRetriever:
     that still join no other retrieved table (always the case for a single
     seed) also gain their direct FK neighbours (one hop, either direction), so
     a lone matching table still brings in the tables it joins to; connected
-    seeds gain nothing extra, which keeps multi-table precision. ``top_k``
+    seeds gain only the tables they reference (outgoing FKs), so ID columns can
+    be resolved to names without pulling in every referencing table. ``top_k``
     limits seed tables only, not bridge or neighbour tables. All columns of
     selected tables are retained. No model, gold SQL or benchmark annotations are
     consulted. ``backend='local_graph'`` is an explicitly labeled offline
@@ -68,7 +69,7 @@ class Neo4jSchemaRetriever:
             if seeds:
                 joined = expand_local_join_paths(payload, seeds)
                 lonely = unconnected_seeds(payload, seeds, joined)
-                tables = sorted(set(joined) | set(fk_neighbors(payload, lonely)))
+                tables = sorted(set(joined) | set(fk_neighbors(payload, lonely)) | set(fk_parents(payload, seeds)))
             else:
                 tables = [t["name"] for t in payload["tables"]]
             self.last_result = retrieval_result(
@@ -94,7 +95,7 @@ class Neo4jSchemaRetriever:
                 # Reuse the relationships already loaded in ``stored``; no extra query.
                 lonely = unconnected_seeds(stored, seeds, joined)
                 neighbors = expand_fk_neighbors(**{**expand_args, "table_names": lonely}) if lonely else []
-                tables = sorted(set(joined) | set(neighbors))
+                tables = sorted(set(joined) | set(neighbors) | set(fk_parents(stored, seeds)))
             else:
                 tables = [t["name"] for t in stored["tables"]]
             self.last_result = retrieval_result(

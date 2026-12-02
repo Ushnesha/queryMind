@@ -109,6 +109,19 @@ def fk_neighbors(payload: dict[str, Any], table_names: list[str]) -> list[str]:
     return sorted(selected & known)
 
 
+def fk_parents(payload: dict[str, Any], table_names: list[str]) -> list[str]:
+    """Return, sorted, the tables that the given tables reference by foreign key.
+
+    Outgoing edges only: a seed holding ``Country`` as an ID needs ``countries``
+    to resolve the name, even when that seed already joins other seeds.
+    Dangling FK targets are dropped.
+    """
+    seeds = set(table_names)
+    known = {table["name"] for table in payload["tables"]}
+    return sorted({edge["to_table"] for edge in payload["relationships"]
+                   if edge["from_table"] in seeds} & known)
+
+
 def unconnected_seeds(payload: dict[str, Any], seeds: list[str], tables: list[str]) -> list[str]:
     """Return, sorted, the seeds with no foreign key to any *other* table in ``tables``.
 

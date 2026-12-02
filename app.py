@@ -5,11 +5,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sqlite3
+from typing import Any
 
 import streamlit as st
 from dotenv import load_dotenv
 
+from src.agents.conversation import standalone_question
 from src.config import PROJECT_ROOT, load_settings, resolve_path
+from src.llm import get_provider
 from src.orchestrator import run_querymind
 from src.schema.build_graph import build_schema_graph
 from src.schema.context import render_schema
@@ -44,7 +47,7 @@ def _database_browser() -> Path:
         selected = choices[label]
         st.caption(f"{len(choices) - 1} Spider database files available")
         if st.session_state.get("querymind_active_database") != str(selected):
-            st.session_state.pop("querymind_result", None)
+            st.session_state.pop("querymind_turns", None)
             st.session_state["querymind_active_database"] = str(selected)
         try:
             graph = build_schema_graph(selected)
@@ -62,35 +65,107 @@ def _database_browser() -> Path:
 
 
 def main() -> None:
-    """Ask a question and retain its result across Streamlit reruns."""
+    """Chat about one database; the Inspect tab explains any answer in the chat."""
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     st.set_page_config(page_title="QueryMind", page_icon="🔎", layout="wide")
     st.title("QueryMind")
-    st.caption("Ask a business question and inspect the answer, SQL, and verification.")
     database_path = _database_browser()
+    turns: list[dict[str, Any]] = st.session_state.setdefault("querymind_turns", [])
+    with st.sidebar:
+        if st.button("Clear chat", key="querymind_clear", disabled=not turns):
+            turns.clear()
+            st.rerun()
     st.caption("Selected database: " + database_path.stem)
-    question = st.text_input(
-        "Ask your database",
-        placeholder="Ask about the tables in the selected database…",
-        key="querymind_question",
-    )
-    if st.button("Ask QueryMind", type="primary"):
-        if not question.strip():
+
+    # At page level, Streamlit pins the input to the bottom below both tabs.
+    question = st.chat_input("Ask about the selected database…", key="querymind_question")
+    chat, inspect_tab = st.tabs(["Chat", "Inspect"])
+    with chat:
+        if not turns and not question:
+            st.info("Ask a question to start. You can ask follow-ups!!\"")
+        for turn in turns:
+            _render_turn(turn)
+        if question and question.strip():
+            _ask(question.strip(), turns, database_path)
+        elif question:
             st.warning("Enter a business question.")
-            return
+    with inspect_tab:
+        _render_inspect(turns)
+
+
+def _ask(question: str, turns: list[dict[str, Any]], database_path: Path) -> None:
+    """Run one message, show its reply and add it to the chat."""
+    with st.chat_message("user"):
+        st.write(_plain(question))
+    turn: dict[str, Any] = {"question": question}
+    with st.chat_message("assistant"):
         try:
             with st.spinner("Running QueryMind…"):
-                state = run_querymind(question.strip(), schema_mode=load_settings().schema.default_mode,
-                                      db_path=database_path)
+                settings = load_settings()
+                resolved = question
+                if turns:
+                    resolved = standalone_question(question, _history(turns), get_provider(settings.model.provider))
+                turn["resolved"] = resolved
+                turn["state"] = run_querymind(resolved, schema_mode=settings.schema.default_mode,
+                                              db_path=database_path)
         except (FileNotFoundError, ValueError, RuntimeError) as exc:
-            st.session_state.pop("querymind_result", None)
-            st.error(f"QueryMind could not run: {exc}")
-            return
-        st.session_state["querymind_result"] = state
+            turn["error"] = f"QueryMind could not run: {exc}"
+        turns.append(turn)
+        st.session_state["querymind_inspect"] = len(turns) - 1
+        _render_reply(turn)
 
-    state = st.session_state.get("querymind_result")
-    if state is not None:
-        _render_result(state)
+
+def _history(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reduce finished turns to what follow-up resolution needs."""
+    history = []
+    for turn in turns:
+        state = turn.get("state")
+        if state is not None:
+            history.append({
+                "question": turn["resolved"], "answer": state.get("final_answer"),
+                "sql": state.get("optimized_sql") or state.get("sql"),
+            })
+    return history
+
+
+def _render_turn(turn: dict[str, Any]) -> None:
+    with st.chat_message("user"):
+        st.write(_plain(turn["question"]))
+    with st.chat_message("assistant"):
+        _render_reply(turn)
+
+
+def _render_reply(turn: dict[str, Any]) -> None:
+    """Show the answer, with the evidence left to the Inspect tab."""
+    if turn.get("error"):
+        st.error(turn["error"])
+        return
+    state = turn["state"]
+    if turn["resolved"] != turn["question"]:
+        st.caption(_plain("Understood as: " + turn["resolved"]))
+    _render_answer(state)
+    rows = state.get("rows", [])
+    # A single value is already stated in the answer.
+    if len(rows) > 1 or (rows and len(state.get("columns", [])) > 1):
+        _render_table(state)
+    for warning in state.get("result_warnings", []):
+        st.warning(_plain(warning))
+
+
+def _render_inspect(turns: list[dict[str, Any]]) -> None:
+    """Show SQL, assumptions, checks and trace for a chosen question."""
+    if not turns:
+        st.info("Ask a question in the chat, then inspect how it was answered here.")
+        return
+    index = st.selectbox(
+        "Question to inspect", range(len(turns)), key="querymind_inspect",
+        format_func=lambda i: f"{i + 1}. {turns[i]['question']}",
+    )
+    turn = turns[index]
+    if turn.get("error"):
+        st.error(turn["error"])
+    else:
+        _render_details(turn["state"])
 
 
 def _plain(text: str) -> str:
@@ -98,13 +173,12 @@ def _plain(text: str) -> str:
     return str(text).replace("$", "\\$")
 
 
-def _render_result(state: AgentState) -> None:
-    """Display the shared state without generating answers or running checks."""
-    if state.get("question"):
-        st.caption("Question: " + state["question"])
-    st.subheader("Answer")
-    refused = state.get("status") == "refused" or state.get("answerable") is False
-    if refused:
+def _is_refused(state: AgentState) -> bool:
+    return state.get("status") == "refused" or state.get("answerable") is False
+
+
+def _render_answer(state: AgentState) -> None:
+    if _is_refused(state):
         st.warning("QueryMind cannot reliably answer this question.")
         missing = state.get("missing_fields", [])
         if missing:
@@ -117,7 +191,8 @@ def _render_result(state: AgentState) -> None:
     if state.get("error"):
         st.error(str(state["error"]))
 
-    st.subheader("Result")
+
+def _render_table(state: AgentState) -> None:
     columns, rows = state.get("columns", []), state.get("rows", [])
     if columns:
         # Numeric source columns retain positional data, including duplicate SQL
@@ -131,6 +206,11 @@ def _render_result(state: AgentState) -> None:
     else:
         st.info("No result table is available.")
 
+
+def _render_details(state: AgentState) -> None:
+    """Display the shared state without generating answers or running checks."""
+    if state.get("question"):
+        st.caption(_plain("Question: " + state["question"]))
     st.subheader("Generated SQL")
     sql = state.get("optimized_sql") or state.get("sql")
     if sql:
@@ -154,13 +234,16 @@ def _render_result(state: AgentState) -> None:
         st.write(f"✓ {title}" if label == "passed" else f"— {title}: {label}")
     optimizer = _optimizer_label(state)
     st.write("✓ Optimizer preserved result" if optimizer == "passed" else f"— Optimizer: {optimizer}")
-    if not refused and state.get("semantic_reason"):
-        st.caption(state["semantic_reason"])
+    if not _is_refused(state) and state.get("semantic_reason"):
+        st.caption(_plain(state["semantic_reason"]))
     for warning in state.get("result_warnings", []):
         st.warning(str(warning))
     for event in state.get("trace", []):
         if event.get("status") in {"warning", "placeholder", "skipped", "fallback"}:
             st.caption(f"{event.get('node', 'component')}: {event.get('reason') or event['status']}")
+
+    st.subheader("Result")
+    _render_table(state)
 
     st.subheader("Agent Trace")
     trace = state.get("trace", [])

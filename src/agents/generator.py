@@ -14,7 +14,10 @@ SYSTEM_INSTRUCTIONS = (
     "4. Use ONLY tables and columns explicitly present in the supplied database schema. Never invent identifiers.\n"
     "5. Use explicit JOIN syntax when combining tables.\n"
     "6. Return ONLY the raw SQL query. Do not wrap in Markdown code fences (```sql ... ```) and do not provide explanations.\n"
-    "7. If the question cannot be answered because required information is absent from the schema, return: NOT_ANSWERABLE:<missing field>"
+    "7. If the question cannot be answered because required information is absent from the schema, return: NOT_ANSWERABLE:<missing field>\n"
+    "8. Stored text may use different capitalization than the question. When filtering on a text value, "
+    "compare case-insensitively, e.g. LOWER(column) = 'value' with the value in lowercase.\n"
+    "9. When a foreign key column stores an ID, join the referenced table to filter by name."
 )
 
 REPAIR_INSTRUCTIONS = (

@@ -1,5 +1,6 @@
 """Offline schema retrieval contracts, including the explicit graph fallback."""
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -608,3 +609,19 @@ def test_r1_mocked_live_neo4j_queries_neighbours_for_single_seed_only(graph_data
     neighbour_calls = [params for query, params in driver.transaction.calls if "AS neighbor_name" in query]
     assert len(neighbour_calls) == 1
     assert neighbour_calls[0]["table_names"] == ["order_items"]
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_connected_seeds_include_referenced_lookup_tables(tmp_path: Path, live: bool) -> None:
+    path = tmp_path / "cars.sqlite"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("""
+            CREATE TABLE countries (CountryId INTEGER PRIMARY KEY, CountryName TEXT);
+            CREATE TABLE car_makers (Id INTEGER PRIMARY KEY, Country TEXT REFERENCES countries(CountryId));
+            CREATE TABLE car_models (Id INTEGER PRIMARY KEY, Maker INTEGER REFERENCES car_makers(Id));
+        """)
+    driver = _RecordingDriver(build_schema_graph(path)) if live else None
+    retriever = Neo4jSchemaRetriever(path, driver=driver, strict=live, backend="neo4j" if live else "local_graph")
+    result = retriever.retrieve_with_metadata("How many car makers are there in France?")
+    assert "countries" not in result.seed_tables
+    assert "countries" in result.tables

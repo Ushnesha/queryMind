@@ -88,13 +88,18 @@ class OpenAICompatibleProvider:
         base_url: str | None = None,
         model: str | None = None,
         temperature: float = 0.0,
-        timeout: float = 30.0,
+        timeout: float = 15.0,
+        max_attempts: int = 3,
     ) -> None:
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1.")
         self.api_key = api_key
         self.base_url = base_url
         self.model = model
         self.temperature = temperature
         self.timeout = timeout
+        # Total tries per call; only timeouts are retried (the gateway sometimes stalls).
+        self.max_attempts = max_attempts
         self.llm_calls = 0
         # Cumulative usage reported by the gateway; responses without usage are counted separately.
         self.prompt_tokens = 0
@@ -155,6 +160,24 @@ class OpenAICompatibleProvider:
         else:
             self.calls_without_usage += 1
 
+    def _send(self, req: urllib.request.Request) -> str:
+        """Return the response body, retrying timeouts up to ``max_attempts`` tries.
+
+        Each try counts in ``llm_calls``. A timeout that a later try recovers from
+        is not a provider error; the last one propagates to ``generate``.
+        """
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                self.llm_calls += 1
+                with urllib.request.urlopen(req, timeout=self.timeout, context=tls_context()) as response:
+                    return response.read().decode("utf-8")
+            except OSError as exc:
+                # A connect timeout arrives wrapped in URLError; a read timeout does not.
+                timed_out = isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+                if not timed_out or attempt == self.max_attempts:
+                    raise
+        raise AssertionError("unreachable")
+
     def generate(self, question: str, schema_context: str, *, max_tokens: int | None = None) -> str:
         """Call OpenAI-compatible chat completion and return the generated text.
 
@@ -195,12 +218,10 @@ class OpenAICompatibleProvider:
         )
 
         try:
-            self.llm_calls += 1
-            with urllib.request.urlopen(req, timeout=self.timeout, context=tls_context()) as response:
-                body = response.read().decode("utf-8")
-                res_json = json.loads(body)
-                self._record_usage(res_json.get("usage"))
-                choices = res_json.get("choices")
+            body = self._send(req)
+            res_json = json.loads(body)
+            self._record_usage(res_json.get("usage"))
+            choices = res_json.get("choices")
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else ""
             raise self._fail(f"Provider HTTP error {exc.code}: {err_body or exc.reason}", exc) from exc
