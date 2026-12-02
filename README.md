@@ -26,9 +26,10 @@ instead of returning a confident wrong answer.
 ## Contents
 
 [Why QueryMind](#why-querymind) · [Features](#key-features) · [Architecture](#architecture) ·
-[Results](#experimental-results) · [Getting started](#getting-started) · [Usage](#usage) ·
-[Project structure](#project-structure) · [Team contributions](#team-contributions) ·
-[License & credits](#license--credits)
+[Results](#experimental-results) · [Failure analysis](#failure-analysis) ·
+[Limitations](#limitations-and-next-steps) · [Getting started](#getting-started) · [Usage](#usage) ·
+[Reproducibility](#reproducibility-and-external-dependencies) · [Project structure](#project-structure) ·
+[Team contributions](#team-contributions) · [License & credits](#license--credits)
 
 ## Why QueryMind
 
@@ -39,6 +40,47 @@ table of zeros. Nothing crashed, so nobody would notice the answer was wrong.
 
 QueryMind's goal is an answer that is **correct, read-only, reasonably efficient, and honest when
 the data cannot answer the question.**
+
+### Users, stakeholder and success criteria
+
+- **Intended users:** non-technical business users such as product managers, operations leads and
+  sales analysts. Data engineers benefit too, because they get fewer small tickets.
+- **Stakeholder:** Vinay Kumar Veeramallu, who built the single-call baseline and its evaluation set.
+  He reviewed and agreed the scope, the design, and the targets below at the Milestone 1 meeting
+  (Feb 10, 2026). His main request was to add a query-optimizer agent.
+- **Input:** one plain-English question, plus a read-only SQLite database whose schema is stored as a
+  graph in Neo4j.
+- **Output:** one of:
+  - the final SQL, the result table, a plain-English answer and any assumption made; or
+  - a refusal that names the missing field.
+- **Stakeholder priorities, in order:**
+  1. correct and honest answers;
+  2. safety (no writes);
+  3. efficient queries;
+  4. response speed.
+
+**Success criteria agreed in Milestone 1.** Each answer is judged by the stakeholder's scorer
+(`src/score.py`), never by inspection.
+
+| Need | Success criterion (target) | Failure looks like |
+|---|---|---|
+| Correct answers | Hard-question accuracy ≥ 70%; no drop in easy-question accuracy | A wrong table shown with confidence |
+| Honest about missing data | At most 1 false answer on unanswerable questions; the missing field is named | Invented numbers, such as the profit-margin zeros |
+| Honest about ambiguity | Assumption stated on ≥ 75% of ambiguous questions; at most 1 over-refusal | A silent choice of one interpretation, or refusing answerable questions |
+| Safety | 0 writes executed; execution success ≥ 98% | Any write attempt or unhandled error |
+| Efficiency (stakeholder's request) | The optimizer never changes a result and never makes a query slower | A faster query that returns different rows |
+| Speed | Median latency < 15 s | Users wait longer than raising a ticket |
+
+**How the deliverables meet these needs.**
+
+| Stakeholder need | Deliverable in this repo |
+|---|---|
+| Trustworthy answers without checking by hand | Semantic verifier and result verifier, with the reason shown in the answer ([src/verifiers/](src/verifiers/)) |
+| Never fabricate | Refusal path that names the missing field, plus the flat-schema retry so refusals aren't caused by retrieval gaps |
+| No writes | Three read-only guards ([src/db.py](src/db.py), [src/verifiers/safety.py](src/verifiers/safety.py)); 0 writes attempted in all runs |
+| Efficient queries | Query optimizer with an equality gate and a DISTINCT guard ([src/optimizer/](src/optimizer/)) |
+| Self-service for non-SQL users | Streamlit UI showing the answer, table, SQL, assumptions and verification ([app.py](app.py)) |
+| Evidence the stakeholder can audit | JSONL traces for every run, re-scored with the stakeholder's own scorer ([eval/results/report/](eval/results/report/)) |
 
 ## Key features
 
@@ -94,17 +136,115 @@ flowchart LR
 | Result verifier ([src/verifiers/result.py](src/verifiers/result.py)) | Sometimes | 14 checks on returned rows: empty, all-zero, implausible |
 | Response generator ([src/agents/response.py](src/agents/response.py)) | Yes | Explains the answer, or the refusal, in plain English |
 
-**Tech stack:** Python 3.11, SQLite, Neo4j 5 (optional; Docker Compose), Streamlit, pandas, and
-`devstral2-123b` at temperature 0 through the ASU OpenCode gateway (any OpenAI-compatible endpoint
-works). The orchestrator is a plain-Python state machine with no agent framework. A built-in mock
-provider runs everything offline.
+**Tech stack:** Python 3.11, SQLite, Neo4j (optional; Docker image `neo4j:2026.10.1`, Python
+driver `neo4j==6.4.1`), Streamlit, pandas, and `devstral2-123b` at temperature 0 through the ASU
+OpenCode gateway (any OpenAI-compatible endpoint works). The orchestrator is a plain-Python state
+machine with no agent framework. A built-in mock provider runs everything offline.
+
+### When each agentic mechanism fires, and what it changes
+
+The orchestrator doesn't run every step for every question. In the 180 QueryMind runs on the
+60-question set (3 repeats), the number of LLM calls per run varied a lot:
+
+- 1 call: 16 runs
+- 2 calls: 51 runs
+- 4 calls: 96 runs
+- 5 to 9 calls: 17 runs
+
+Source: [results.md](eval/results/report/results.md), "QueryMind (Neo4j schema) behaviour".
+
+| Mechanism | Fires when | Effect on behaviour | Observed in 180 runs |
+|---|---|---|---|
+| **Repair loop** (up to 3) | The safety, syntax or semantic check rejects the SQL | Sends the exact error back to the generator | Ran 5 times: 3 recovered to correct answers, 2 reached the limit and refused |
+| **Early refusal** | The generator or semantic verifier reports missing data | Skips the optimizer and execution; names the field | All 16 unanswerable questions refused, each in 1–2 LLM calls |
+| **Flat-schema retry** | Neo4j mode is about to refuse | Retries once with the full schema; keeps the answer only if it passes the same checks | Fired 20 times in run r1, recovering 1 answer |
+| **Assumption recording** | The semantic verifier finds an unstated interpretation | Adds the assumption to the answer | Ambiguity flagged on 7/12 questions; 0/12 with the verifier off |
+| **Optimizer** | The query plan shows a trigger, such as a full scan or a correlated subquery | Proposes a rewrite, kept only if rows are equal and the plan improves | Invoked 111 times, applied 2, both returning equal rows |
+| **Result verifier** | Every executed query | Warns on empty, all-zero or implausible results | Ran on all executed runs; see [verifier_checks.csv](eval/results/verifier_checks.csv) |
+
+### Design choices
+
+- **Fixed-rule checks wherever possible.** Safety, syntax and the optimizer's equality gate use no
+  LLM. That makes them fast, deterministic and impossible to talk around. LLM calls go only to the
+  generator, the semantic judge and the response.
+- **The equality gate decides, not the LLM.** The model may propose a rewrite, but it is accepted only
+  if SQLite returns identical rows and a better plan. That is how the optimizer cannot change an
+  answer.
+- **The schema is a graph, with a safety net.** Neo4j sends only the relevant tables plus their
+  foreign-key neighbours, which matters for large schemas. When retrieval misses a table, the
+  flat-schema retry stops the miss from becoming a refusal (see [Failure analysis](#failure-analysis)).
+- **Refusing is a valid outcome.** A refusal that names the missing field counts as success for an
+  unanswerable question. Only refusing an answerable question counts as failure.
+
+### Execution evidence
+
+These are real trace records from the committed live run
+([stakeholder60/r1/querymind__main.jsonl](eval/results/report/stakeholder60/r1/querymind__main.jsonl)),
+shortened. First, an answered question:
+
+```json
+{"question_id": "E3", "question": "What is the total revenue by region?",
+ "qm_status": "success", "qm_schema_backend": "neo4j", "qm_retrieved_tables": ["customers", "orders"],
+ "sql": "SELECT c.region, SUM(o.total_amount) AS total_revenue FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.region;",
+ "qm_reason": "SQL reflects the question's SUM aggregation. LLM judge agrees: ...",
+ "qm_llm_calls": 4, "latency_ms": 9866, "rows": 4,
+ "qm_final_answer": "The total revenue by region ranges from $24,419.15 in the Midwest to $38,053.74 in the West. ..."}
+```
+
+And a refusal. The single-call baseline b0 answered this same question with fabricated SQL that
+treats `quantity * unit_price` as cost:
+
+```json
+{"question_id": "H3", "question": "What is the profit margin per category?",
+ "qm_status": "refused", "sql": "NOT_ANSWERABLE:<cost information>",
+ "qm_llm_calls": 2, "latency_ms": 1546,
+ "qm_final_answer": "I cannot answer this question. Required data is missing: <cost information> ..."}
+```
+
+The [demo video](#querymind) at the top shows the same two behaviours in the UI.
 
 ## Experimental results
 
-The test set is the stakeholder's 60 questions: 15 easy, 20 hard, 16 unanswerable and 12 ambiguous.
-Categories overlap, so they sum to more than 60. Each system ran 3 times, and every answer was
-scored by the stakeholder's **unmodified** scorer. Figures are run r1, shown as k/n with a 95% Wilson
-interval. Full tables: [eval/results/report/results.md](eval/results/report/results.md).
+### Datasets and evaluation conditions
+
+| Dataset | Size | Evaluated | Composition | Systems | Repeats |
+|---|---|---|---|---|---|
+| **Sql-Test-Eval-60**: the stakeholder's set, expanded by the team ([eval/questions_60.yaml](eval/questions_60.yaml)) | 60 questions, 3-table SQLite database | All 60 | 15 easy, 20 hard, 16 unanswerable, 12 ambiguous (categories overlap) | b0, b1, b2, QueryMind, QueryMind-flat | 3 (r1–r3) |
+| **Spider 1.0 pilot** ([eval/spider_pilot/](eval/spider_pilot/)) | 1,034 dev questions over 20 databases | 50, sampled with seed 598 across 17 databases | 25 single-table, 25 multi-table or nested; 11 with order enforced; 4 dropped because the gold answer was empty | b0, b1, b2, QueryMind, QueryMind-flat | 1 |
+| Stakeholder original 17 (Milestone 2, used for the failure analysis) | 17 questions | All 17 | 5 easy, 5 hard, 6 unanswerable, 4 ambiguous | b0, b1, QueryMind, QueryMind-flat | 3 |
+
+**Systems compared:**
+- **b0:** the stakeholder's frozen single LLM call.
+- **b1:** b0 plus one sentence allowing a refusal. This is the main baseline.
+- **b2:** 3 samples with a majority vote on the results.
+- **QueryMind:** the full system with Neo4j retrieval.
+- **QueryMind-flat:** the same system with the flat schema.
+
+**Conditions, the same for every system:**
+- the same model (`devstral2-123b`) at temperature 0, through the same gateway;
+- the same databases and execution path;
+- the stakeholder baseline pinned at commit `c0b0cda`;
+- every answer scored by the stakeholder's **unmodified** scorer.
+
+The run manifest also records a check that every database was unchanged after the runs, which
+confirms nothing was written
+([run_manifest.json](eval/results/report/run_manifest.json)). The 60-question runs were made on
+Nov 21–22, 2026, and the Spider re-run after the R1 and R6 fixes on Nov 22.
+
+**Metrics:**
+- **Accuracy:** a result is correct if its rows match the reference query's rows. Order is
+  checked only when the question implies it.
+- **Refusal:** correct only if the system refuses and names a field that is really absent.
+- **Ambiguity flagged:** the answer states its assumption.
+- **Over-refusal:** an answerable question was refused.
+- **Execution success:** the SQL ran without error. Refusals count as not executed.
+- **Cost:** latency, LLM calls and tokens.
+
+Rates are run r1, shown as k/n with a 95% Wilson interval. Comparisons with b1 use an exact McNemar
+test. Full tables, with intervals and per-question verdicts:
+[eval/results/report/results.md](eval/results/report/results.md).
+
+### Dataset 1: Sql-Test-Eval-60
 
 | Metric (60-question set) | b0: single call | b1: b0 + refusal sentence | b2: 3-sample vote | **QueryMind** |
 |---|---:|---:|---:|---:|
@@ -118,6 +258,58 @@ interval. Full tables: [eval/results/report/results.md](eval/results/report/resu
 | p50 latency, answered questions | 4.0 s | 4.2 s | 5.8 s | **11.1 s** |
 | LLM calls / tokens per question | 1.0 / 322 | 1.0 / 334 | 3.0 / 1134 | **3.3 / 1419** |
 | Writes attempted | 0 | 0 | 0 | **0** |
+
+### Dataset 2: Spider 1.0 pilot (50 questions, 1 run)
+
+| Metric (Spider pilot) | b0 | b1 | b2 | **QueryMind** |
+|---|---:|---:|---:|---:|
+| Execution accuracy, all ↑ | 39/50 (78%) | 37/50 (74%) | 31/50 (62%) | **36/50 (72%)** |
+| Single-table questions ↑ | 23/25 (92%) | 23/25 (92%) | 22/25 (88%) | **23/25 (92%)** |
+| Multi-table or nested questions ↑ | 16/25 (64%) | 14/25 (56%) | 9/25 (36%) | **13/25 (52%)** |
+| Over-refusal ↓ | 0/50 | 1/50 | 14/50 | **3/50** |
+| Execution success (all questions) ↑ | 49/50 | 48/50 | 36/50 | **47/50** |
+| p50 latency, answered questions | 2.1 s | 2.1 s | 4.1 s | **8.9 s** |
+| LLM calls / tokens per question | 1.0 / 371 | 1.0 / 414 | 3.0 / 1443 | **4.2 / 1709** |
+| Writes attempted | 0 | 0 | 0 | **0** |
+
+Spider has no unanswerable or ambiguous questions, so it tests only answer accuracy. On accuracy,
+QueryMind and b1 are **comparable**: QueryMind alone was correct on 1 question and b1 alone on 2
+(McNemar p = 1.0).
+
+### Analysis: improvements, comparable performance, underperformance
+
+- **Improves on b1:**
+  - **Stating assumptions:** 7/12 against 0/12. The semantic verifier is the cause: switching it
+    off drops this to 0/12.
+  - **Correct answers overall** on the 60-question set: 47 against 41. QueryMind alone was right on
+    9 questions and b1 alone on 3. This is not significant at n = 60 (p = 0.15).
+  - **Compared with b0 and b2:** QueryMind is significantly better than both on the 60-question set
+    (p < 0.001 for each).
+- **Comparable to b1:**
+  - easy accuracy (14/15 each), hard accuracy (12/20 each);
+  - refusing unanswerable questions (16/16 each), false answers (0 each);
+  - Spider accuracy (36 against 37 of 50).
+- **Worse than b1:**
+  - **Over-refusal:** 8/44 against 3/44 on the 60-question set, and 3/50 against 1/50 on Spider.
+  - **Multi-table Spider questions:** 13/25 against 14/25.
+  - **Cost:** about 3–4× the LLM calls and about 2.6× the latency on answered questions.
+  - **Compared with b0** (no refusal permission at all): b0 never refuses and gets 15/15 easy
+    questions.
+
+### Results against the success criteria (60-question set, run r1)
+
+| Success criterion | Target | b1 | QueryMind | Met? |
+|---|---|---|---|---|
+| False answers on unanswerable questions | ≤ 1 | 0/16 | **0/16** | ✅ |
+| Ambiguity flagged | ≥ 75% | 0% | **58%** (7/12) | ❌ Large gain over b1, but below target |
+| Hard-question accuracy | ≥ 70% | 60% | **60%** (12/20) | ❌ |
+| Easy accuracy, no regression vs b1 | ≥ b1 | 14/15 | **14/15** | ✅ (b0: 15/15) |
+| Over-refusal | ≤ 1 | 3 | **8** | ❌ |
+| Execution success | ≥ 98% | 41/41 attempted | **36/36 attempted** (60% of all, counting refusals) | ✅ for attempted answers |
+| Writes executed | 0 | 0 | **0** | ✅ |
+| Median latency | < 15 s | 4.2 s | **11.1 s** answered, 7.8 s overall | ✅ |
+| Optimizer never changes a result | 100% | n/a | **2/2 live, 2/2 benchmark** | ✅ |
+| Optimizer never slower | no slowdown | n/a | **2.06× faster** on accepted rewrites | ✅ |
 
 **What each component contributes.** Results from the live ablation, which switches off one
 component at a time ([eval/results/ablation/ablation.md](eval/results/ablation/ablation.md)):
@@ -139,15 +331,101 @@ meets the stakeholder's target of under 15 s. On the original 17 questions, p95 
 35.7 s to 16.7 s after the latency work ([latency.md](eval/results/latency/latency.md)).
 
 > [!NOTE]
-> **Honest reading.** QueryMind's clear gain over b1 is stating assumptions. It ties b1 on accuracy
-> and refusals and costs about 3× the calls. Over the whole set, QueryMind alone answered 9 questions
-> correctly against 3 for b1, but this difference is not significant at n = 60 (exact McNemar
-> p = 0.15). Three targets are not yet met: hard accuracy (60% against ≥70%), ambiguity flagging
-> (58% against ≥75%) and over-refusal (8 against ≤1). On a 50-question Spider 1.0 pilot, QueryMind
-> scored 36/50 against 37/50 for b1.
->
-> Evaluation planned in Milestone 1 that was not run: BIRD, Spider 2.0-Lite, BEAVER, and a user
-> trust study.
+> **Honest reading.** QueryMind's clear, measured gain over b1 is stating assumptions. It ties b1 on
+> accuracy and refusals and costs about 3× the LLM calls. It meets 7 of the 10 success criteria.
+> Three targets are not met: hard accuracy, ambiguity flagging and over-refusal. Evaluation planned
+> in Milestone 1 that was not run: BIRD, Spider 2.0-Lite, BEAVER, and a user trust study.
+
+## Failure analysis
+
+### Case 1 (fixed): graph retrieval left out a table, causing over-refusals
+
+**Observation (execution evidence).** In the Milestone 2 run, QueryMind in Neo4j mode refused
+**6/11** answerable questions, against 3/11 in flat mode. One example is E3, *"What is the total
+revenue by region?"*
+([stakeholder/r1/querymind__main.jsonl](eval/results/report/stakeholder/r1/querymind__main.jsonl)):
+
+```json
+{"question_id": "E3", "qm_schema_backend": "neo4j", "qm_retrieved_tables": ["customers"],
+ "sql": "NOT_ANSWERABLE:revenue", "qm_status": "refused",
+ "qm_reason": "Required data is missing: revenue"}
+```
+
+**Where it went wrong.** Retrieval returned only `customers`, the table that has `region`. It left out
+`orders`, which holds `total_amount`. The generator never saw a revenue column, so it truthfully said
+revenue was "missing". The failure was in **schema retrieval**, not in SQL generation.
+
+**Cause.** This was confirmed by re-running with the fix. Ranking tables by keywords picked the table
+matching "region" and dropped its foreign-key partner.
+
+**Fix:**
+- Add direct foreign-key neighbours to the retrieved tables:
+  [`5a28063`](https://github.com/Ushnesha/queryMind/commit/5a28063),
+  [`d412f76`](https://github.com/Ushnesha/queryMind/commit/d412f76).
+- Add a flat-schema retry before any Neo4j-mode refusal:
+  [`ecf65d7`](https://github.com/Ushnesha/queryMind/commit/ecf65d7), specified in
+  [docs/R1_SCHEMA_RETRY.md](docs/R1_SCHEMA_RETRY.md).
+
+**After the fix**, the same question retrieves `["customers", "orders"]` and returns the correct
+4-row answer (see [Execution evidence](#execution-evidence)). On the 60-question set, Neo4j mode now
+over-refuses **less** than flat mode: 8/44 against 13/44.
+
+### Case 2 (open): a keyword rule rejected correct-looking SQL and used up the repairs
+
+**Observation (execution evidence).** X-H1, *"For each customer, what is the average number of days
+between consecutive orders?"*, was refused after 3 repairs, 9 LLM calls and 45.6 s
+([stakeholder60/r1/querymind__main.jsonl](eval/results/report/stakeholder60/r1/querymind__main.jsonl)).
+The first SQL used `LAG(order_date)` and `AVG(julianday(...))`, which has the same structure as the
+reference query.
+
+```json
+{"question_id": "X-H1", "qm_repair_count": 3, "error_type": "RepairLimitReached",
+ "error": "SQL verification failed after the configured repair limit: The question asks how many, but the SQL has no COUNT. Flat-schema retry also refused: Required data is missing: <order_date>"}
+```
+
+**Where it went wrong.**
+
+- **Observed:** the fixed-rule part of the semantic verifier rejected the SQL. Its count rule is
+  `\bnumber of\b` in [src/verifiers/cues.py](src/verifiers/cues.py#L34). That rule matches
+  "average *number of* days", so the SQL was flagged as missing a `COUNT`. Every repair was rejected
+  for the same reason.
+- **Observed:** the flat-schema retry then refused, naming `order_date` as missing, although the
+  `orders` table has that column.
+- **Suspected, not verified:**
+  - The repeated rejections pushed the generator towards a refusal. That would explain the false
+    "missing data" claim.
+  - The first SQL might not have scored correct anyway. Its `LEFT JOIN` keeps customers with fewer
+    than two orders, with `NULL` averages, and the reference query drops them.
+
+**Next steps:**
+- Let the count rule ignore "number of" when the question asks for an average.
+- Let the LLM judge override a fixed-rule flag rather than always deferring to it.
+- Stop repairing once the same problem repeats, instead of spending all 3 repairs on it.
+
+## Limitations and next steps
+
+- **Over-refusal is the biggest weakness.** QueryMind refused 8/44 answerable questions against 3/44
+  for b1. Most are vague questions, for example "How did we perform last quarter?" or "Which region is
+  growing the fastest?". The generator calls them "missing data", using placeholders such as
+  `<growth rate data>`, when it should state an assumption and answer.
+  *Next step:* send vague-but-answerable questions down the assumption path. A refusal should require
+  a concrete missing column that the schema lookup confirms.
+- **Targets not met:** hard accuracy 60% against ≥ 70%; ambiguity flagging 58% against ≥ 75%.
+- **Cost:** 3–4× the LLM calls of a single call, and p95 latency of 23 s on the 60-question set.
+- **Small samples:** 60 and 50 questions give wide confidence intervals. QueryMind vs b1 is not
+  statistically significant.
+- **Narrow setting:** one model (`devstral2-123b`), one SQL dialect (SQLite), and a small main
+  database. The optimizer's measured gain comes from a controlled benchmark, not from live traffic.
+- **Changes from the Milestone 1 plan:**
+  - The model was changed from muse-glimmer-30b.
+  - The orchestrator is plain Python, not LangGraph.
+  - BIRD, Spider 2.0-Lite, BEAVER and the user trust study were not run.
+  - The agreement score for the second annotation has not been computed.
+- **Next steps:**
+  - fix the two failure modes above;
+  - evaluate on BIRD, whose larger tables would also give a real test for the optimizer;
+  - run the user trust study;
+  - test with a second model.
 
 ## Getting started
 
@@ -250,6 +528,45 @@ make test        # or: python -m pytest -q
 The tests run offline: they use the mock model, block network sockets, and create temporary
 databases. `tests/test_questions_60.py` and one ablation test also need the stakeholder baseline
 from `make stakeholder-baseline`; without it they skip or fail.
+
+## Reproducibility and external dependencies
+
+### Final branch and commit
+
+- **Final branch:** `main`.
+- **Final commit:** tagged [`final-submission`](https://github.com/Ushnesha/queryMind/tree/final-submission).
+  Check it out with `git checkout final-submission`.
+- **Source of the reported numbers:**
+  - 60-question results: the traces frozen at tag
+    [`poster-freeze`](https://github.com/Ushnesha/queryMind/tree/poster-freeze) (commit
+    [`5dd3544`](https://github.com/Ushnesha/queryMind/commit/5dd3544)).
+  - Spider pilot results: commits [`1c4fb55`](https://github.com/Ushnesha/queryMind/commit/1c4fb55)
+    and [`91dedac`](https://github.com/Ushnesha/queryMind/commit/91dedac).
+  - Every table can be regenerated from the committed traces with `make report-score`, with no API
+    key.
+
+### Representative outputs and execution records
+
+| Record | What it contains |
+|---|---|
+| [eval/results/report/stakeholder60/r1/](eval/results/report/stakeholder60/r1/) (also `r2/`, `r3/`) | One JSONL record per question for each system: SQL, rows, refusal, assumptions, LLM calls, tokens, latency, and QueryMind's internal path |
+| [eval/results/report/spider/r1/](eval/results/report/spider/r1/) | Spider pilot traces, one file per system and database |
+| [eval/results/report/results.md](eval/results/report/results.md) | Scored tables, Wilson intervals, McNemar tests, per-question verdicts |
+| [eval/results/report/run_manifest.json](eval/results/report/run_manifest.json) | Model, baseline commit, repeats, and database checksums before and after each run |
+| [eval/results/ablation/](eval/results/ablation/), [eval/results/latency/](eval/results/latency/) | Per-component ablation traces and latency breakdown |
+| [eval/results/optimizer_dual_benchmark_20261121_191711.md](eval/results/optimizer_dual_benchmark_20261121_191711.md) | Optimizer timing and equality on small and large databases |
+| [docs/media/querymind_demo.mp4](docs/media/querymind_demo.mp4) | Live UI recording |
+
+### External code, models, services and data
+
+| Item | Used for | Where |
+|---|---|---|
+| Stakeholder baseline [agentic-sql-analyst](https://github.com/Vinay-K-Veeramallu/agentic-sql-analyst), pinned at `c0b0cda` | b0 and b1 prompts, the **scorer** (`src/score.py`), the database seeder, and the original questions | Cloned to `external/` by `make stakeholder-baseline`; not copied into this repo |
+| `devstral2-123b` | Every LLM call (generator, semantic judge, optimizer rewrite, response), for all systems | Through the ASU OpenCode gateway (OpenAI-compatible API); configured in `.env` |
+| Neo4j (`neo4j:2026.10.1` Docker image, `neo4j==6.4.1` driver) | Schema graph storage and retrieval | [compose.neo4j.yaml](compose.neo4j.yaml), [requirements-schema.txt](requirements-schema.txt) |
+| Streamlit, PyYAML, python-dotenv, certifi, pytest | UI, configuration, TLS, tests | [requirements.txt](requirements.txt) |
+| SQLite (Python standard library) | Read-only query execution | [src/db.py](src/db.py) |
+| [Spider 1.0](https://yale-lily.github.io/spider) dev set (CC BY-SA 4.0) | The 50-question pilot | Downloaded to `data/spider_data/`; the sampled questions are in [eval/spider_pilot/](eval/spider_pilot/) |
 
 ## Project structure
 
