@@ -678,11 +678,7 @@ The sections below give more detail and evidence for each member.
     [eval/questions_60.yaml](eval/questions_60.yaml).
   - Built the 50-question Spider pilot: [scripts/build_spider_pilot.py](scripts/build_spider_pilot.py),
     [eval/spider_pilot/](eval/spider_pilot/).
-- **Poster numbers and figures.**
-  [scripts/make_poster_figures.py](https://github.com/Ushnesha/queryMind/blob/91dedac/scripts/make_poster_figures.py)
-  and the shared style module
-  [scripts/poster_style.py](https://github.com/Ushnesha/queryMind/blob/91dedac/scripts/poster_style.py).
-  Release tag: `poster-freeze`.
+
 
 ### Karthikeyan Murugan: schema retrieval and the 60-question set
 
