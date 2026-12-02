@@ -152,7 +152,7 @@ def test_no_retry_in_flat_mode_or_neo4j_fallback(schema_mode, context) -> None:
 
 
 def test_no_retry_when_neo4j_already_returned_full_schema(monkeypatch) -> None:
-    retrieved = SimpleNamespace(context=NEO4J_CTX, tables=["customers"], relationships=[],
+    retrieved = SimpleNamespace(context=NEO4J_CTX, tables=["customers"], relationships=[], seed_tables=[],
                                 metrics={"backend": "neo4j",
                                          "fallback_reason": "No identifier matches; returned the full schema."})
     monkeypatch.setattr("src.orchestrator.retrieve_schema_with_metadata", lambda *a, **k: retrieved)

@@ -82,7 +82,7 @@ def test_ui_displays_result_sql_trace_and_retains_completed_answer(monkeypatch) 
     assert at.dataframe[0].value.iloc[0, 0] == 4
     assert at.code[0].value == "SELECT COUNT(*) AS customer_count FROM customers"
     assert [item.value for item in at.subheader] == [
-        "Generated SQL", "Assumptions", "Verification", "Result", "Agent Trace",
+        "Generated SQL", "Table Graph", "Assumptions", "Verification", "Result", "Agent Trace",
     ]
     output = "\n".join(item.value for item in at.markdown)
     assert "✓ SQL safe" in output and "✓ Syntax valid" in output
@@ -275,3 +275,45 @@ def test_standalone_question_falls_back_safely() -> None:
     assert standalone_question("hi", turns, Provider('"Full question?"')) == "Full question?"
     for bad in ("", "a\nb", "x" * 501, ValueError("down")):
         assert standalone_question("hi", turns, Provider(bad)) == "hi"
+
+
+def test_tables_read_uses_sqlite_and_never_trusts_bad_sql(tmp_path) -> None:
+    import sqlite3
+    from src.schema.graph_view import tables_read
+
+    path = tmp_path / "cars.sqlite"
+    with sqlite3.connect(path) as connection:
+        connection.executescript("CREATE TABLE makers (id INTEGER, country INTEGER);"
+                                 "CREATE TABLE countries (id INTEGER, name TEXT); CREATE TABLE other (id INTEGER);")
+    assert tables_read("SELECT COUNT(*) FROM makers", path) == ["makers"]
+    assert tables_read("WITH x AS (SELECT * FROM MAKERS) SELECT * FROM x JOIN countries c ON c.id = x.country",
+                       path) == ["countries", "makers"]
+    for bad in ("", "NOT_ANSWERABLE:<x>", "DROP TABLE other", "SELECT * FROM missing"):
+        assert tables_read(bad, path) == []
+
+
+def test_graph_dot_marks_used_seed_and_retry_tables() -> None:
+    from src.schema.graph_view import graph_dot
+
+    link = {"from_table": "makers", "from_column": "country", "to_table": "countries", "to_column": "id"}
+    dot = graph_dot(["makers", "countries", 'odd"name'], [link, link], ["makers"], ["makers", "extra"])
+    assert '"makers" [fillcolor="#86efac" penwidth=3];' in dot
+    assert '"countries" [fillcolor="#e5e7eb" penwidth=1];' in dot
+    assert '"extra" [fillcolor="#86efac" penwidth=1 style="rounded,filled,dashed"];' in dot
+    assert '"odd\\"name"' in dot
+    assert dot.count('"makers" -> "countries"') == 1
+
+
+def test_inspect_draws_the_graph(monkeypatch) -> None:
+    def run(question, *, schema_mode, db_path):
+        return {**_answer(question, schema_mode=schema_mode, db_path=db_path), "metrics": {
+            "retrieval": {"backend": "neo4j"}, "retrieved_tables": ["makers", "countries"],
+            "retrieved_links": [{"from_table": "makers", "from_column": "country",
+                                 "to_table": "countries", "to_column": "id"}]}}
+
+    monkeypatch.setattr(orchestrator, "run_querymind", run)
+    at = AppTest.from_file(str(APP)).run()
+    at.chat_input[0].set_value("q").run()
+    assert not at.exception
+    assert len(at.tabs[1].get("graphviz_chart")) == 1
+    assert "Found with the Neo4j graph. 2 tables found, 0 used by the SQL." in [c.value for c in at.caption]
