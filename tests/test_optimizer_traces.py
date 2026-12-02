@@ -1,4 +1,4 @@
-"""Fast, offline unit tests for R5.4 poster artifacts, trace ingestion, and questions."""
+"""Fast, offline unit tests for optimizer trace ingestion and the member5 question file."""
 
 import json
 import sqlite3
@@ -10,10 +10,6 @@ import pytest
 import yaml
 
 from scripts.benchmark_optimizer import load_trace_cases
-from scripts.plot_optimizer_poster import (
-    plot_optimizer_plan_example,
-    plot_optimizer_timing,
-)
 
 
 @pytest.fixture
@@ -73,61 +69,6 @@ def sample_trace_file(tmp_path):
         for r in records:
             f.write(json.dumps(r) + "\n")
     return trace_path
-
-
-@pytest.fixture
-def sample_benchmark_json():
-    """Create a minimal mock benchmark JSON payload for figure testing."""
-    return {
-        "summary": {
-            "suite_label": "CONTROLLED_DEVELOPMENT_SUITE: R5.3 scenario validation suite",
-            "queries_considered": 3,
-            "triggers_fired": 2,
-            "rewrites_proposed": 2,
-            "optimizer_accepted": 1,
-            "report_certified": 1,
-            "dual_db_equality_rate": "1/1",
-            "plan_improved_large_rate": "1/1",
-            "median_speedup_large_certified": 4.5,
-            "median_ms_before_large_certified": 90.0,
-            "median_ms_after_large_certified": 20.0,
-            "rejection_breakdown": {"already_optimal_skipped": 1, "distinct_guard_rejected": 1},
-        },
-        "queries": [
-            {
-                "id": "OPT01",
-                "category": "correlated_subquery",
-                "question": "Customers with orders",
-                "original_sql": "SELECT c.customer_id FROM customers c WHERE (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.customer_id) > 0",
-                "optimized_sql": "SELECT c.customer_id FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)",
-                "optimizer_accepted": True,
-                "report_certified": True,
-                "large_db": {
-                    "before_ms": 90.0,
-                    "after_ms": 20.0,
-                    "speedup": 4.5,
-                    "plan_before": [[1, 0, 0, "SCAN customers"], [2, 1, 0, "CORRELATED SUBQUERY"]],
-                    "plan_after": [[1, 0, 0, "SCAN orders"], [2, 0, 0, "SEARCH customers USING INTEGER PRIMARY KEY"]],
-                },
-            },
-            {
-                "id": "OPT02",
-                "category": "already_optimal",
-                "question": "Customer by ID",
-                "original_sql": "SELECT name FROM customers WHERE customer_id = 1",
-                "optimized_sql": "SELECT name FROM customers WHERE customer_id = 1",
-                "optimizer_accepted": False,
-                "report_certified": False,
-                "large_db": {
-                    "before_ms": 0.1,
-                    "after_ms": 0.1,
-                    "speedup": 1.0,
-                    "plan_before": [],
-                    "plan_after": [],
-                },
-            },
-        ],
-    }
 
 
 def test_load_trace_cases(sample_trace_file):
@@ -196,58 +137,3 @@ def test_member5_questions_execute_sqlite():
                 cursor = conn.execute(sql)
                 # Ensure execution succeeds and returns results
                 cursor.fetchall()
-
-
-def test_plot_optimizer_timing_creates_pdf(tmp_path, sample_benchmark_json):
-    """Verify that plot_optimizer_timing generates a valid vector PDF file."""
-    out_pdf = tmp_path / "timing.pdf"
-    plot_optimizer_timing(sample_benchmark_json, out_pdf, is_preview=True)
-
-    assert out_pdf.exists()
-    content = out_pdf.read_bytes()
-    assert content.startswith(b"%PDF-1.4")
-    assert b"QueryMind Optimizer: Execution Time at Scale" in content
-    assert b"DEVELOPMENT PREVIEW" in content
-
-
-def test_plot_optimizer_plan_creates_pdf(tmp_path, sample_benchmark_json):
-    """Verify that plot_optimizer_plan_example generates a valid vector PDF file."""
-    out_pdf = tmp_path / "plan.pdf"
-    plot_optimizer_plan_example(sample_benchmark_json, out_pdf, is_preview=True)
-
-    assert out_pdf.exists()
-    content = out_pdf.read_bytes()
-    assert content.startswith(b"%PDF-1.4")
-    assert b"QueryMind Plan Transformation" in content
-    assert b"DEVELOPMENT PREVIEW" in content
-
-
-def test_plot_figures_zero_certified_graceful(tmp_path):
-    """Verify graceful handling when 0 rewrites are certified (no ZeroDivisionError)."""
-    empty_benchmark = {
-        "summary": {
-            "suite_label": "FROZEN_SYSTEM_TRACES: live_run.jsonl",
-            "queries_considered": 2,
-            "triggers_fired": 0,
-            "rewrites_proposed": 0,
-            "optimizer_accepted": 0,
-            "report_certified": 0,
-            "rejection_breakdown": {"already_optimal_skipped": 2},
-        },
-        "queries": [
-            {
-                "id": "Q1",
-                "optimizer_accepted": False,
-                "report_certified": False,
-                "large_db": {"before_ms": 1.0, "after_ms": 1.0, "speedup": 1.0},
-            }
-        ],
-    }
-    t_pdf = tmp_path / "timing_empty.pdf"
-    p_pdf = tmp_path / "plan_empty.pdf"
-
-    plot_optimizer_timing(empty_benchmark, t_pdf, is_preview=False)
-    plot_optimizer_plan_example(empty_benchmark, p_pdf, is_preview=False)
-
-    assert t_pdf.exists() and t_pdf.read_bytes().startswith(b"%PDF-1.4")
-    assert p_pdf.exists() and p_pdf.read_bytes().startswith(b"%PDF-1.4")

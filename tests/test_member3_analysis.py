@@ -1,4 +1,4 @@
-"""Member 3 analysis and poster scripts on synthetic records (no gateway, no stakeholder venv)."""
+"""Latency and ablation analysis scripts on synthetic records (no gateway, no stakeholder venv)."""
 
 import json
 import math
@@ -6,7 +6,6 @@ import math
 import pytest
 
 from scripts.analyze_latency import compare
-from scripts.make_member3_figures import main as make_figures
 from scripts.run_live_ablation import main as run_live_ablation, variant_cli
 from scripts.score_ablation import ablation_table, markdown, mcnemar_exact, newcombe
 from src.evaluation.ablation import experiment_variants
@@ -100,28 +99,3 @@ def test_live_ablation_dry_run_needs_no_gateway(capsys) -> None:
     assert run_live_ablation(["--dataset", "stakeholder", "--dry-run", "--variants", "all_enabled,without_semantic"]) == 0
     out = capsys.readouterr().out
     assert "without_semantic" in out and "--disable semantic" in out
-
-
-def test_figures_render_from_synthetic_summaries(tmp_path) -> None:
-    before = [_record("E1", 12000), _record("H1", 39000)]
-    after = [_record("E1", 9000, nodes=AFTER_NODES), _record("H1", 11000, nodes=AFTER_NODES)]
-    latency = tmp_path / "latency.json"
-    latency.write_text(json.dumps(compare(before, after)), encoding="utf-8")
-    scored = {"r1": {name: _rows({"E1", "E2", "H1", "U1", "A1"} - drop, refused_ids={"U1"})
-                     for name, drop in (("all_enabled", set()), ("without_neo4j", {"H1"}),
-                                        ("without_semantic", {"U1"}), ("without_result_verifier", set()),
-                                        ("without_optimizer", set()), ("without_schema_retry", {"E2"}))}}
-    ablation = tmp_path / "ablation.json"
-    ablation.write_text(json.dumps({"datasets": {"stakeholder60": {"variants": ablation_table(scored, wilson)}}}),
-                        encoding="utf-8")
-    out = tmp_path / "poster"
-    assert make_figures(["--out", str(out), "--latency", str(latency), "--ablation", str(ablation)]) == 0
-    for name in ("m3_architecture", "m3_latency", "m3_ablation"):
-        assert (out / f"{name}.pdf").stat().st_size > 0 and (out / f"{name}.png").exists()
-
-
-def test_missing_inputs_skip_panels_but_draw_architecture(tmp_path, capsys) -> None:
-    assert make_figures(["--out", str(tmp_path), "--latency", str(tmp_path / "x.json"),
-                         "--ablation", str(tmp_path / "y.json")]) == 0
-    assert (tmp_path / "m3_architecture.pdf").exists() and not (tmp_path / "m3_latency.pdf").exists()
-    assert "skipped latency panel" in capsys.readouterr().out
