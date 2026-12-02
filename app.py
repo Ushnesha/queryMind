@@ -93,6 +93,11 @@ def main() -> None:
         _render_result(state)
 
 
+def _plain(text: str) -> str:
+    """Escape dollar signs so Streamlit markdown shows amounts instead of LaTeX math."""
+    return str(text).replace("$", "\\$")
+
+
 def _render_result(state: AgentState) -> None:
     """Display the shared state without generating answers or running checks."""
     if state.get("question"):
@@ -104,11 +109,11 @@ def _render_result(state: AgentState) -> None:
         missing = state.get("missing_fields", [])
         if missing:
             title = "Missing field" if len(missing) == 1 else "Missing fields"
-            st.write(f"{title}: " + ", ".join(missing))
+            st.write(_plain(f"{title}: " + ", ".join(missing)))
         reason = state.get("semantic_reason") or state.get("error") or state.get("final_answer")
-        st.write("Reason: " + (reason or "The pipeline did not provide a reliable answer."))
+        st.write(_plain("Reason: " + (reason or "The pipeline did not provide a reliable answer.")))
     else:
-        st.write(state.get("final_answer") or "No answer was produced.")
+        st.write(_plain(state.get("final_answer") or "No answer was produced."))
     if state.get("error"):
         st.error(str(state["error"]))
 
@@ -135,7 +140,7 @@ def _render_result(state: AgentState) -> None:
 
     st.subheader("Assumptions")
     assumptions = state.get("assumptions", [])
-    st.write("\n".join(f"- {item}" for item in assumptions) if assumptions else "None")
+    st.write(_plain("\n".join(f"- {item}" for item in assumptions)) if assumptions else "None")
 
     st.subheader("Verification")
     st.caption(f"Run status: {state.get('status', 'unknown')}")
