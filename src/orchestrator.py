@@ -137,6 +137,11 @@ def run_querymind(
             state["metrics"].update(
                 retrieval=retrieved.metrics,
                 retrieved_tables=retrieved.tables,
+                retrieved_seed_tables=list(retrieved.seed_tables),
+                retrieved_links=[
+                    {key: edge[key] for key in ("from_table", "from_column", "to_table", "to_column")}
+                    for edge in retrieved.relationships
+                ],
                 retrieved_join_paths=[
                     " = ".join(sorted((f"{edge['from_table']}.{edge['from_column']}",
                                        f"{edge['to_table']}.{edge['to_column']}")))

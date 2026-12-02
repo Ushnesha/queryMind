@@ -15,6 +15,7 @@ from src.config import PROJECT_ROOT, load_settings, resolve_path
 from src.llm import get_provider
 from src.orchestrator import run_querymind
 from src.schema.build_graph import build_schema_graph
+from src.schema.graph_view import graph_dot, tables_read
 from src.schema.context import render_schema
 from src.state import AgentState
 
@@ -82,7 +83,7 @@ def main() -> None:
     chat, inspect_tab = st.tabs(["Chat", "Inspect"])
     with chat:
         if not turns and not question:
-            st.info("Ask a question to start. You can ask follow-ups!!\"")
+            st.info("Ask a question to start. You can ask follow-ups!!")
         for turn in turns:
             _render_turn(turn)
         if question and question.strip():
@@ -94,10 +95,10 @@ def main() -> None:
 
 
 def _ask(question: str, turns: list[dict[str, Any]], database_path: Path) -> None:
-    """Run one message, show its reply and add it to the chat."""
+    """Run one message, add it to the chat and redraw."""
     with st.chat_message("user"):
         st.write(_plain(question))
-    turn: dict[str, Any] = {"question": question}
+    turn: dict[str, Any] = {"question": question, "db_path": database_path}
     with st.chat_message("assistant"):
         try:
             with st.spinner("Running QueryMind…"):
@@ -110,9 +111,10 @@ def _ask(question: str, turns: list[dict[str, Any]], database_path: Path) -> Non
                                               db_path=database_path)
         except (FileNotFoundError, ValueError, RuntimeError) as exc:
             turn["error"] = f"QueryMind could not run: {exc}"
-        turns.append(turn)
-        st.session_state["querymind_inspect"] = len(turns) - 1
-        _render_reply(turn)
+    turns.append(turn)
+    st.session_state["querymind_inspect"] = len(turns) - 1
+    # Redraw from history so no spinner slot leaves a stale copy of the reply.
+    st.rerun()
 
 
 def _history(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -165,7 +167,7 @@ def _render_inspect(turns: list[dict[str, Any]]) -> None:
     if turn.get("error"):
         st.error(turn["error"])
     else:
-        _render_details(turn["state"])
+        _render_details(turn["state"], turn["db_path"])
 
 
 def _plain(text: str) -> str:
@@ -207,16 +209,43 @@ def _render_table(state: AgentState) -> None:
         st.info("No result table is available.")
 
 
-def _render_details(state: AgentState) -> None:
+def _render_graph(state: AgentState, database_path: Path) -> None:
+    """Draw the tables found for the question; no model or Neo4j call."""
+    metrics = state.get("metrics", {})
+    tables = metrics.get("retrieved_tables") or []
+    if not tables:
+        st.write("No table graph is available.")
+        return
+    sql = state.get("optimized_sql") or state.get("sql") or ""
+    used = tables_read(sql, database_path)
+    backend = (metrics.get("retrieval") or {}).get("backend")
+    source = {
+        "neo4j": "Found with the Neo4j graph.",
+        "flat_fallback": "Neo4j was unavailable, so all tables were sent.",
+        "flat": "Flat mode: all tables were sent.",
+    }.get(backend, "")
+    st.caption(_plain(f"{source} {len(tables)} tables found, {len(used)} used by the SQL.".strip()))
+    st.graphviz_chart(graph_dot(
+        tables, metrics.get("retrieved_links") or [], metrics.get("retrieved_seed_tables") or [], used,
+    ), use_container_width=True)
+    st.caption("Green: used by the SQL. Thick border: matched words in the question. "
+               "Arrow: a column that points to another table."
+               + (" Dashed: added by the retry with all tables." if set(used) - set(tables) else ""))
+
+
+def _render_details(state: AgentState, database_path: Path) -> None:
     """Display the shared state without generating answers or running checks."""
     if state.get("question"):
         st.caption(_plain("Question: " + state["question"]))
     st.subheader("Generated SQL")
     sql = state.get("optimized_sql") or state.get("sql")
     if sql:
-        st.code(sql, language="sql")
+        st.code(sql, language="sql", wrap_lines=True)
     else:
         st.write("No SQL was generated.")
+
+    st.subheader("Table Graph")
+    _render_graph(state, database_path)
 
     st.subheader("Assumptions")
     assumptions = state.get("assumptions", [])
