@@ -22,8 +22,7 @@ def test_ui_does_not_run_an_empty_question(monkeypatch) -> None:
 
     monkeypatch.setattr(orchestrator, "run_querymind", unexpected_run)
     at = AppTest.from_file(str(APP)).run()
-    at.text_input[0].set_value("  ")
-    at.button[0].click().run()
+    at.chat_input[0].set_value("  ").run()
     assert not at.exception
     assert at.warning[0].value == "Enter a business question."
 
@@ -42,8 +41,7 @@ def test_ui_calls_public_orchestrator_and_shows_missing_field_refusal(monkeypatc
 
     monkeypatch.setattr(orchestrator, "run_querymind", run)
     at = AppTest.from_file(str(APP)).run()
-    at.text_input[0].set_value("What is the profit margin?")
-    at.button[0].click().run()
+    at.chat_input[0].set_value("What is the profit margin?").run()
     assert not at.exception
     assert calls == [("What is the profit margin?", "neo4j")]
     assert at.warning[0].value == "QueryMind cannot reliably answer this question."
@@ -79,13 +77,12 @@ def test_ui_displays_result_sql_trace_and_retains_completed_answer(monkeypatch) 
 
     monkeypatch.setattr(orchestrator, "run_querymind", run)
     at = AppTest.from_file(str(APP)).run()
-    at.text_input[0].set_value("How many customers are there?")
-    at.button[0].click().run()
+    at.chat_input[0].set_value("How many customers are there?").run()
     assert not at.exception
     assert at.dataframe[0].value.iloc[0, 0] == 4
     assert at.code[0].value == "SELECT COUNT(*) AS customer_count FROM customers"
     assert [item.value for item in at.subheader] == [
-        "Answer", "Result", "Generated SQL", "Assumptions", "Verification", "Agent Trace",
+        "Generated SQL", "Assumptions", "Verification", "Result", "Agent Trace",
     ]
     output = "\n".join(item.value for item in at.markdown)
     assert "✓ SQL safe" in output and "✓ Syntax valid" in output
@@ -105,8 +102,7 @@ def test_ui_handles_public_entry_point_exception(monkeypatch) -> None:
 
     monkeypatch.setattr(orchestrator, "run_querymind", run)
     at = AppTest.from_file(str(APP)).run()
-    at.text_input[0].set_value("How many customers?")
-    at.button[0].click().run()
+    at.chat_input[0].set_value("How many customers?").run()
     assert not at.exception
     assert at.error[0].value == "QueryMind could not run: Database missing; run make seed."
 
@@ -182,18 +178,100 @@ def test_database_selection_routes_queries_and_clears_old_results(monkeypatch, t
     at = AppTest.from_file(str(APP)).run()
     assert not at.exception
     assert at.selectbox(key="querymind_database").value == "Spider / database / music"
-    assert "singer" in at.selectbox[1].options
-    at.text_input[0].set_value("How many singers are there?")
-    at.button[0].click().run()
+    assert "singer" in at.sidebar.selectbox[1].options
+    at.chat_input[0].set_value("How many singers are there?").run()
     assert not at.exception
     assert calls == [paths["music"]]
     assert len(at.dataframe) == 1
-    at.selectbox[1].select("singer").run()
+    at.sidebar.selectbox[1].select("singer").run()
     assert len(at.dataframe) == 1  # Browsing a table retains the answer.
     at.selectbox(key="querymind_database").select("Spider / database / school").run()
     assert not at.exception
-    assert "student" in at.selectbox[1].options and "singer" not in at.selectbox[1].options
+    assert "student" in at.sidebar.selectbox[1].options and "singer" not in at.sidebar.selectbox[1].options
     assert len(at.dataframe) == 0
-    at.text_input[0].set_value("How many students are there?")
-    at.button[0].click().run()
+    assert len(at.chat_message) == 0
+    at.chat_input[0].set_value("How many students are there?").run()
     assert calls == [paths["music"], paths["school"]]
+
+
+def _answer(question, *, schema_mode, db_path):
+    return {"question": question, "status": "success", "answerable": True,
+            "final_answer": f"Answer to {question}", "sql": f"SELECT '{question}'",
+            "columns": ["a", "b"], "rows": [[1, 2]], "trace": []}
+
+
+def test_chat_keeps_history_and_inspects_any_turn(monkeypatch) -> None:
+    monkeypatch.setattr(orchestrator, "run_querymind", _answer)
+    at = AppTest.from_file(str(APP)).run()
+    assert [tab.label for tab in at.tabs] == ["Chat", "Inspect"]
+    at.chat_input[0].set_value("first").run()
+    at.chat_input[0].set_value("second").run()
+    assert not at.exception
+    assert [m.name for m in at.chat_message] == ["user", "assistant"] * 2
+    assert at.code[0].value == "SELECT 'second'"  # Newest by default.
+    assert not at.tabs[0].code  # Chat stays free of SQL.
+    at.selectbox(key="querymind_inspect").select(0).run()
+    assert at.code[0].value == "SELECT 'first'"
+    at.chat_input[0].set_value("third").run()
+    assert at.code[0].value == "SELECT 'third'"
+    at.button(key="querymind_clear").click().run()
+    assert not at.exception
+    assert len(at.chat_message) == 0 and len(at.code) == 0
+
+
+def test_chat_runs_resolved_follow_up_and_shows_it(monkeypatch) -> None:
+    from src.agents import conversation
+
+    seen = []
+
+    def resolve(question, turns, provider):
+        seen.append([turn["question"] for turn in turns])
+        return "How many car makers are there in Germany?"
+
+    monkeypatch.setattr(orchestrator, "run_querymind", _answer)
+    monkeypatch.setattr(conversation, "standalone_question", resolve)
+    at = AppTest.from_file(str(APP)).run()
+    at.chat_input[0].set_value("How many car makers are there in France?").run()
+    assert seen == []  # The first message needs no context.
+    at.chat_input[0].set_value("and in Germany?").run()
+    assert seen == [["How many car makers are there in France?"]]
+    assert "Understood as: How many car makers are there in Germany?" in [c.value for c in at.caption]
+    assert at.code[0].value == "SELECT 'How many car makers are there in Germany?'"
+
+
+def test_chat_continues_after_a_failed_turn(monkeypatch) -> None:
+    def run(question, **kwargs):
+        if question == "bad":
+            raise RuntimeError("boom")
+        return _answer(question, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "run_querymind", run)
+    at = AppTest.from_file(str(APP)).run()
+    at.chat_input[0].set_value("bad").run()
+    at.chat_input[0].set_value("good").run()
+    assert not at.exception
+    assert at.error[0].value == "QueryMind could not run: boom"
+    assert at.code[0].value == "SELECT 'good'"
+
+
+def test_standalone_question_falls_back_safely() -> None:
+    from src.agents.conversation import standalone_question
+    from src.llm import MockProvider
+
+    class Provider:
+        def __init__(self, reply):
+            self.reply, self.calls = reply, 0
+
+        def generate(self, question, schema_context):
+            self.calls += 1
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            return self.reply
+
+    turns = [{"question": "q", "sql": "SELECT 1", "answer": "1"}]
+    provider = Provider("unused")
+    assert standalone_question("hi", [], provider) == "hi" and provider.calls == 0
+    assert standalone_question("hi", turns, MockProvider()) == "hi"
+    assert standalone_question("hi", turns, Provider('"Full question?"')) == "Full question?"
+    for bad in ("", "a\nb", "x" * 501, ValueError("down")):
+        assert standalone_question("hi", turns, Provider(bad)) == "hi"

@@ -79,7 +79,7 @@ the data cannot answer the question.**
 | Never fabricate | Refusal path that names the missing field, plus the flat-schema retry so refusals aren't caused by retrieval gaps |
 | No writes | Three read-only guards ([src/db.py](src/db.py), [src/verifiers/safety.py](src/verifiers/safety.py)); 0 writes attempted in all runs |
 | Efficient queries | Query optimizer with an equality gate and a DISTINCT guard ([src/optimizer/](src/optimizer/)) |
-| Self-service for non-SQL users | Streamlit UI showing the answer, table, SQL, assumptions and verification ([app.py](app.py)) |
+| Self-service for non-SQL users | Streamlit chat UI with follow-up questions; an Inspect tab shows the SQL, assumptions and verification ([app.py](app.py)) |
 | Evidence the stakeholder can audit | JSONL traces for every run, re-scored with the stakeholder's own scorer ([eval/results/report/](eval/results/report/)) |
 
 ## Key features

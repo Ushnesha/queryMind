@@ -331,3 +331,47 @@ def test_tls_context_uses_certifi_unless_ssl_cert_file_is_set(monkeypatch) -> No
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     llm.tls_context()
     assert seen[-1] == {}
+
+
+def test_live_provider_retries_timeouts_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    monkeypatch.setenv("COMPLETION_MODEL", "test-model")
+    body = json.dumps({"choices": [{"message": {"content": "SELECT 1"}}]}).encode()
+    outcomes = [TimeoutError("read timed out"), urllib.error.URLError(TimeoutError("connect")), io.BytesIO(body)]
+
+    def fake(*args: object, **kwargs: object) -> io.BytesIO:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    provider = OpenAICompatibleProvider()
+    assert provider.generate("q", "schema") == "SELECT 1"
+    assert provider.llm_calls == 3
+    assert provider.provider_errors == []
+
+
+@pytest.mark.parametrize("error, calls", [
+    (TimeoutError("read timed out"), 3),
+    (urllib.error.URLError("Connection refused"), 1),
+])
+def test_live_provider_retry_is_bounded_and_timeout_only(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, calls: int,
+) -> None:
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
+    monkeypatch.setenv("COMPLETION_MODEL", "test-model")
+
+    def fake(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    provider = OpenAICompatibleProvider()
+    with pytest.raises(ValueError, match="Provider (connection|network) error"):
+        provider.generate("q", "schema")
+    assert provider.llm_calls == calls
+    assert len(provider.provider_errors) == 1
+
+
+def test_prompt_asks_for_case_insensitive_text_filters() -> None:
+    assert "compare case-insensitively" in build_prompt_context("TABLE t (a TEXT)")
