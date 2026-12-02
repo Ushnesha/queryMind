@@ -298,26 +298,10 @@ Report bugs and questions in [GitHub Issues](https://github.com/Ushnesha/queryMi
 
 Every claim below links to a commit, pull request, or file in this repository. Commit
 links point to `github.com/Ushnesha/queryMind`. A few files were removed from `main` in
-the final cleanup ([`0dc2fc8`](https://github.com/Ushnesha/queryMind/commit/0dc2fc8)), so they
-are linked at commit [`af560de`](https://github.com/Ushnesha/queryMind/tree/af560de), the
+the final cleanup ([`2768501`](https://github.com/Ushnesha/queryMind/commit/2768501)), so they
+are linked at commit [`91dedac`](https://github.com/Ushnesha/queryMind/tree/91dedac), the
 last commit that contains them.
 
-Work was split in two phases:
-
-- **Milestone 2** (Nov 4–8): one component per member, each on its own feature branch.
-- **Milestone 3** (Nov 17–21): fixes and evaluation for the poster, tracked as items R1–R7.
-
-| Member | Milestone 2 component | Milestone 3 items | Non-merge commits |
-|---|---|---|---:|
-| Ushnesha Daripa | Shared architecture, Neo4j schema graph (with Karthikeyan), evaluation harness and Streamlit UI, integration | Evaluation lead: report harness, live runs, 60-question set freeze (R4), Spider pilot | 21 |
-| Karthikeyan Murugan | Neo4j schema graph (with Ushnesha) | R1 schema-retrieval fix, R4 question set coordination | 7 |
-| Vineeth Subramaniam Jayasankar | Orchestrator, SQL generation, repair loop | R5 optimizer at scale | 8 |
-| Sehastrajit Selvachandran | Semantic and result verifiers | R6 latency, R1 flat-schema retry, R3 live ablation | 2 (large; see below) |
-| Samyogita Bhandari | Query optimizer | R7 verifier quality analysis, second annotation | 18 |
-
-Commit counts come from `git shortlog -sn --all --no-merges`. They measure how often a
-person committed, not how much they did. Sehastrajit, for example, delivered his work in
-two commits of about 1,000 and 1,900 lines.
 
 ### Ushnesha Daripa: architecture, evaluation lead, integration
 
@@ -339,39 +323,39 @@ two commits of about 1,000 and 1,900 lines.
   Tests: [tests/test_ui.py](tests/test_ui.py), [tests/test_b2.py](tests/test_b2.py),
   [tests/test_metrics.py](tests/test_metrics.py).
 - **Integrated the five Milestone 2 branches into one pipeline.** Merges
-  [`c08afa4`](https://github.com/Ushnesha/queryMind/commit/c08afa4) (optimizer),
-  [`030dcfb`](https://github.com/Ushnesha/queryMind/commit/030dcfb) (verifiers) and
-  [`50d444f`](https://github.com/Ushnesha/queryMind/commit/50d444f) (evaluation/UI), then the unified
-  demo in [`d5e9aaa`](https://github.com/Ushnesha/queryMind/commit/d5e9aaa). Validation notes are in
+  [`3509674`](https://github.com/Ushnesha/queryMind/commit/3509674) (optimizer),
+  [`676fdd8`](https://github.com/Ushnesha/queryMind/commit/676fdd8) (verifiers) and
+  [`1fc9b8e`](https://github.com/Ushnesha/queryMind/commit/1fc9b8e) (evaluation/UI), then the unified
+  demo in [`89a285f`](https://github.com/Ushnesha/queryMind/commit/89a285f). Validation notes are in
   [docs/INTEGRATION.md](docs/INTEGRATION.md).
 - **Report evaluation against the stakeholder's unmodified scorer** (Milestone 3).
-  Commit [`d3308f0`](https://github.com/Ushnesha/queryMind/commit/d3308f0).
+  Commit [`fb3314b`](https://github.com/Ushnesha/queryMind/commit/fb3314b).
   Files: [scripts/run_report_eval.py](scripts/run_report_eval.py),
   [scripts/score_report_eval.py](scripts/score_report_eval.py) (Wilson intervals, McNemar tests),
   [src/evaluation/stakeholder.py](src/evaluation/stakeholder.py).
 - **Live runs for the results table** (evaluation work beyond the code). Ran five arms × 60 questions
   × 3 repeats, plus the Spider pilot. Commits
-  [`d66d76a`](https://github.com/Ushnesha/queryMind/commit/d66d76a),
-  [`95fc8a3`](https://github.com/Ushnesha/queryMind/commit/95fc8a3),
-  [`c924b6d`](https://github.com/Ushnesha/queryMind/commit/c924b6d) and
-  [`af560de`](https://github.com/Ushnesha/queryMind/commit/af560de).
+  [`e460e5c`](https://github.com/Ushnesha/queryMind/commit/e460e5c),
+  [`384ffb7`](https://github.com/Ushnesha/queryMind/commit/384ffb7),
+  [`1c4fb55`](https://github.com/Ushnesha/queryMind/commit/1c4fb55) and
+  [`91dedac`](https://github.com/Ushnesha/queryMind/commit/91dedac).
   Results are in [eval/results/report/results.md](eval/results/report/results.md), and the raw traces are in
   [eval/results/report/](eval/results/report/) for offline re-scoring.
 - **Gateway reliability fixes.** TLS verification with certifi in
-  [`5356ac0`](https://github.com/Ushnesha/queryMind/commit/5356ac0); provider-error marking in
-  [`66711d4`](https://github.com/Ushnesha/queryMind/commit/66711d4).
+  [`dbb893a`](https://github.com/Ushnesha/queryMind/commit/dbb893a); provider-error marking in
+  [`41a171c`](https://github.com/Ushnesha/queryMind/commit/41a171c).
 - **60-question set (data preparation).**
   - Wrote 9 questions: [eval/new_questions/member1.yaml](eval/new_questions/member1.yaml).
   - Converted the member5 questions: [member5_converted.yaml](eval/new_questions/member5_converted.yaml).
-  - Built the 15/20/15/10 mix and froze it: [`d81b900`](https://github.com/Ushnesha/queryMind/commit/d81b900),
-    [`ec16c7d`](https://github.com/Ushnesha/queryMind/commit/ec16c7d), giving
+  - Built the 15/20/15/10 mix and froze it: [`bf2f47c`](https://github.com/Ushnesha/queryMind/commit/bf2f47c),
+    [`5dd3544`](https://github.com/Ushnesha/queryMind/commit/5dd3544), giving
     [eval/questions_60.yaml](eval/questions_60.yaml).
   - Built the 50-question Spider pilot: [scripts/build_spider_pilot.py](scripts/build_spider_pilot.py),
     [eval/spider_pilot/](eval/spider_pilot/).
 - **Poster numbers and figures.**
-  [scripts/make_poster_figures.py](https://github.com/Ushnesha/queryMind/blob/af560de/scripts/make_poster_figures.py)
+  [scripts/make_poster_figures.py](https://github.com/Ushnesha/queryMind/blob/91dedac/scripts/make_poster_figures.py)
   and the shared style module
-  [scripts/poster_style.py](https://github.com/Ushnesha/queryMind/blob/af560de/scripts/poster_style.py).
+  [scripts/poster_style.py](https://github.com/Ushnesha/queryMind/blob/91dedac/scripts/poster_style.py).
   Release tag: `poster-freeze`.
 
 ### Karthikeyan Murugan: schema retrieval and the 60-question set
@@ -384,26 +368,26 @@ two commits of about 1,000 and 1,900 lines.
 - **R1: fix for the retriever leaving out needed tables.** In Milestone 2, Neo4j mode refused 6/11
   answerable questions, against 3/11 for flat mode. He added foreign-key neighbours to the retrieved
   tables:
-  - [`cb089d4`](https://github.com/Ushnesha/queryMind/commit/cb089d4): add direct foreign-key neighbours.
-  - [`f454763`](https://github.com/Ushnesha/queryMind/commit/f454763): add them only for tables that join
+  - [`5a28063`](https://github.com/Ushnesha/queryMind/commit/5a28063): add direct foreign-key neighbours.
+  - [`d412f76`](https://github.com/Ushnesha/queryMind/commit/d412f76): add them only for tables that join
     no other table.
   - Code in [src/schema/relevance.py](src/schema/relevance.py) and
     [src/schema/neo4j_retriever.py](src/schema/neo4j_retriever.py).
   - Regression tests and benchmark re-run in
-    [`82b25ae`](https://github.com/Ushnesha/queryMind/commit/82b25ae) ([tests/test_schema.py](tests/test_schema.py)).
+    [`61cce79`](https://github.com/Ushnesha/queryMind/commit/61cce79) ([tests/test_schema.py](tests/test_schema.py)).
 - **R1 spec for the flat-schema retry**, which Sehastrajit implemented.
-  [`c6c1e9d`](https://github.com/Ushnesha/queryMind/commit/c6c1e9d), in
+  [`ed7f7ba`](https://github.com/Ushnesha/queryMind/commit/ed7f7ba), in
   [docs/R1_SCHEMA_RETRY.md](docs/R1_SCHEMA_RETRY.md).
   - Outcome: on the 60-question set, Neo4j-mode over-refusal is 8/44 against 13/44 for flat mode
     ([results.md](eval/results/report/results.md)).
 - **R4: 60-question set coordination (data preparation).**
   - Wrote 8 questions: [eval/new_questions/member2.yaml](eval/new_questions/member2.yaml),
-    [`9521c60`](https://github.com/Ushnesha/queryMind/commit/9521c60).
+    [`bd269e2`](https://github.com/Ushnesha/queryMind/commit/bd269e2).
   - Merged the members' questions into
-    [eval/questions_60.yaml](eval/questions_60.yaml): [`09b60d0`](https://github.com/Ushnesha/queryMind/commit/09b60d0).
+    [eval/questions_60.yaml](eval/questions_60.yaml): [`0fcd925`](https://github.com/Ushnesha/queryMind/commit/0fcd925).
   - Wrote the validation tests [tests/test_questions_60.py](tests/test_questions_60.py).
-- **"Failure → fix" poster panel.** [`938e4bc`](https://github.com/Ushnesha/queryMind/commit/938e4bc),
-  [scripts/make_r1_figures.py](https://github.com/Ushnesha/queryMind/blob/af560de/scripts/make_r1_figures.py).
+- **"Failure → fix" poster panel.** [`876143d`](https://github.com/Ushnesha/queryMind/commit/876143d),
+  [scripts/make_r1_figures.py](https://github.com/Ushnesha/queryMind/blob/91dedac/scripts/make_r1_figures.py).
 
 ### Vineeth Subramaniam Jayasankar: orchestrator, SQL generation, optimizer at scale
 
@@ -421,14 +405,14 @@ two commits of about 1,000 and 1,900 lines.
   - Tests: [tests/test_orchestrator.py](tests/test_orchestrator.py),
     [tests/test_generator.py](tests/test_generator.py).
 - **R5: optimizer at scale** ([PR #4](https://github.com/Ushnesha/queryMind/pull/4)).
-  - [`97b9181`](https://github.com/Ushnesha/queryMind/commit/97b9181): reproducible large seeded database
+  - [`111f2a0`](https://github.com/Ushnesha/queryMind/commit/111f2a0): reproducible large seeded database
     ([scripts/seed_large_db.py](scripts/seed_large_db.py), [tests/test_seed_large_db.py](tests/test_seed_large_db.py)).
-  - [`d94e7f2`](https://github.com/Ushnesha/queryMind/commit/d94e7f2): key-aware DISTINCT safety guard,
+  - [`48705a9`](https://github.com/Ushnesha/queryMind/commit/48705a9): key-aware DISTINCT safety guard,
     which rejects rewrites that could change duplicate rows
     ([src/optimizer/distinct_guard.py](src/optimizer/distinct_guard.py)).
-  - [`8b6c2b3`](https://github.com/Ushnesha/queryMind/commit/8b6c2b3): dual-database benchmark
+  - [`90fb7ae`](https://github.com/Ushnesha/queryMind/commit/90fb7ae): dual-database benchmark
     ([scripts/benchmark_optimizer.py](scripts/benchmark_optimizer.py), [eval/optimizer_cases.yaml](eval/optimizer_cases.yaml)).
-  - [`2215ae4`](https://github.com/Ushnesha/queryMind/commit/2215ae4): frozen-trace replay and poster
+  - [`698aa7a`](https://github.com/Ushnesha/queryMind/commit/698aa7a): frozen-trace replay and poster
     evidence.
   - Outcome: both accepted rewrites returned the same rows on both databases, with a median 2.06× speed-up
     on the large database. See
@@ -439,7 +423,7 @@ two commits of about 1,000 and 1,900 lines.
 ### Sehastrajit Selvachandran: verifiers, latency, ablation
 
 - **Semantic and result verifiers** (Milestone 2), commit
-  [`7668be6`](https://github.com/Ushnesha/queryMind/commit/7668be6), about 1,070 lines.
+  [`3cd2cc8`](https://github.com/Ushnesha/queryMind/commit/3cd2cc8), about 1,070 lines.
   - Files: [src/verifiers/semantic.py](src/verifiers/semantic.py),
     [src/verifiers/result.py](src/verifiers/result.py), [src/verifiers/cues.py](src/verifiers/cues.py),
     [src/verifiers/judge.py](src/verifiers/judge.py).
@@ -448,7 +432,7 @@ two commits of about 1,000 and 1,900 lines.
     from 7/12 to 0/12 ([eval/results/ablation/ablation.md](eval/results/ablation/ablation.md)).
 - **R6 latency, R1 flat-schema retry and R3 live ablation** (Milestone 3),
   [PR #8](https://github.com/Ushnesha/queryMind/pull/8), commit
-  [`9931dd5`](https://github.com/Ushnesha/queryMind/commit/9931dd5), about 1,860 lines.
+  [`ecf65d7`](https://github.com/Ushnesha/queryMind/commit/ecf65d7), about 1,860 lines.
   - R6 latency: [scripts/analyze_latency.py](scripts/analyze_latency.py). On the same questions, p95
     latency fell from 35.7 s to 16.7 s ([eval/results/latency/latency.md](eval/results/latency/latency.md)).
   - R1 retry: implemented in [src/orchestrator.py](src/orchestrator.py), tested by
@@ -468,34 +452,34 @@ two commits of about 1,000 and 1,900 lines.
     row-order and float handling.
   - [`1f94892`](https://github.com/Ushnesha/queryMind/commit/1f94892): triggers and LLM rewrite, accepted
     only through the gate.
-  - [`0c2414b`](https://github.com/Ushnesha/queryMind/commit/0c2414b): a rewrite must also improve the
+  - [`39b503e`](https://github.com/Ushnesha/queryMind/commit/39b503e): a rewrite must also improve the
     query plan.
-  - [`7bb942e`](https://github.com/Ushnesha/queryMind/commit/7bb942e): Spider optimizer benchmark.
+  - [`d038fcf`](https://github.com/Ushnesha/queryMind/commit/d038fcf): Spider optimizer benchmark.
   - Files: [src/optimizer/optimizer.py](src/optimizer/optimizer.py),
     [src/optimizer/equality.py](src/optimizer/equality.py), [src/optimizer/explain.py](src/optimizer/explain.py).
   - Tests: [tests/test_optimizer.py](tests/test_optimizer.py).
 - **R7: verifier quality** ([PR #7](https://github.com/Ushnesha/queryMind/pull/7); earlier drafts in
   [PR #5](https://github.com/Ushnesha/queryMind/pull/5) and [PR #6](https://github.com/Ushnesha/queryMind/pull/6)
   were closed in its favour).
-  - [`8e4f41e`](https://github.com/Ushnesha/queryMind/commit/8e4f41e): semantic-verifier precision and
+  - [`bbe3e4a`](https://github.com/Ushnesha/queryMind/commit/bbe3e4a): semantic-verifier precision and
     recall, and firing rates for the 14 result checks
     ([scripts/analyze_verifiers.py](scripts/analyze_verifiers.py)).
   - Output: [eval/results/verifier_semantic.csv](eval/results/verifier_semantic.csv) and
     [verifier_checks.csv](eval/results/verifier_checks.csv).
   - Example: "not answerable" detection has 16/16 recall and 16/24 precision on the 60-question set.
 - **Second annotation of the ambiguous questions (data preparation).**
-  - [`c8b7c8e`](https://github.com/Ushnesha/queryMind/commit/c8b7c8e): agreement script and annotation
+  - [`3869b4c`](https://github.com/Ushnesha/queryMind/commit/3869b4c): agreement script and annotation
     template ([scripts/annotation_agreement.py](scripts/annotation_agreement.py)).
-  - [`5a60830`](https://github.com/Ushnesha/queryMind/commit/5a60830): her labels, in
+  - [`3e485ff`](https://github.com/Ushnesha/queryMind/commit/3e485ff): her labels, in
     [eval/annotations/member4_ambiguous.yaml](eval/annotations/member4_ambiguous.yaml).
   - The agreement score itself has not been computed yet.
 - **60-question set (data preparation).** Wrote 8 questions:
   [eval/new_questions/member4.yaml](eval/new_questions/member4.yaml),
-  [`4c1cff9`](https://github.com/Ushnesha/queryMind/commit/4c1cff9).
+  [`bb83fb3`](https://github.com/Ushnesha/queryMind/commit/bb83fb3).
 - **Poster panels and handoff.** "How we verify" and the example-interactions strip
-  ([`ff0f6cd`](https://github.com/Ushnesha/queryMind/commit/ff0f6cd),
-  [`872b7e2`](https://github.com/Ushnesha/queryMind/commit/872b7e2)), and the
-  [R7 handoff doc](https://github.com/Ushnesha/queryMind/blob/af560de/eval/R7_HANDOFF.md).
+  ([`c23ec04`](https://github.com/Ushnesha/queryMind/commit/c23ec04),
+  [`14b8bf0`](https://github.com/Ushnesha/queryMind/commit/14b8bf0)), and the
+  [R7 handoff doc](https://github.com/Ushnesha/queryMind/blob/91dedac/eval/R7_HANDOFF.md).
 
 ### How to verify
 
